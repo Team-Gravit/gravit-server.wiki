@@ -1,316 +1,428 @@
-<html>
-<body>
-<!--StartFragment--><html><head></head><body><h1>Prod 배포 버전 관리 Wiki</h1>
-<h2>개요</h2>
-<p>Gravit Server의 프로덕션 배포는 <strong>GitHub Release 기반 버전 관리</strong> 체계를 따릅니다.
-Release를 생성하면 자동으로 <strong>빌드 → Docker Hub 푸시 → 서버 배포</strong>가 수행되며, 각 배포는 명확한 버전 태그(<code>vX.Y.Z</code>)와 <code>latest</code> 태그를 통해 추적됩니다.</p>
-<h3>도입 목적</h3>
-
-목적 | 효과
--- | --
-버전 추적 용이성 | Release 단위로 무엇이 언제 배포되었는지 한눈에 확인
-안정성 보장 | 검증된 코드만 main 머지 → Release 생성 → prod 반영
-명확한 배포 단위 | 빌드 산출물(Docker 이미지)과 Release 버전이 1:1 대응
-롤백 용이성 | 문제 발생 시 이전 버전 이미지로 즉시 복구 가능
-변경 이력 관리 | Release Notes를 통해 버전별 변경 사항을 영구 기록
-
-
-<hr>
-<h2>배포 체크리스트</h2>
-<h3>Release 생성 전</h3>
-<ul>
-<li>[ ] dev 환경에서 충분히 검증되었는가?</li>
-<li>[ ] <code>main</code> 브랜치에 머지가 완료되었는가?</li>
-<li>[ ] 버전 번호가 SemVer 규칙에 맞게 결정되었는가?</li>
-<li>[ ] Breaking Change가 있다면 Migration Guide가 준비되었는가?</li>
-<li>[ ] Release Notes 초안이 작성되었는가?</li>
-</ul>
-<h3>Release 생성 시</h3>
-<ul>
-<li>[ ] Tag가 <code>main</code> 브랜치를 가리키는가?</li>
-<li>[ ] Tag 형식이 <code>vX.Y.Z</code>인가? (대소문자, <code>v</code> 접두사 확인)</li>
-<li>[ ] Release Notes가 템플릿에 맞게 작성되었는가?</li>
-</ul>
-<h3>배포 후</h3>
-<ul>
-<li>[ ] <code>cd-prod.yml</code> 워크플로우가 성공했는가?</li>
-<li>[ ] Docker Hub에 <code>vX.Y.Z</code>와 <code>latest</code> 태그가 모두 푸시되었는가?</li>
-<li>[ ] 서버 헬스체크가 정상인가?</li>
-<li>[ ] 핵심 기능 동작이 확인되었는가? (로그인, 주요 API 등)</li>
-<li>[ ] 에러율 / 응답 시간 모니터링 지표가 정상 범위인가?</li>
-</ul>
-<hr>
-<h2>FAQ</h2>
-<p><strong>Q. 핫픽스를 급하게 배포해야 하는데 절차를 단축할 수 있나요?</strong>
-A. 절차 자체는 단축할 수 없지만, <code>main</code>에 직접 hotfix 브랜치를 머지하고 PATCH 버전 Release를 즉시 생성하면 빠르게 반영됩니다. 단, dev 검증을 건너뛰는 만큼 변경 범위를 최소화하고 사후 회귀 테스트를 수행해야 합니다.</p>
-<p><strong>Q. Release를 잘못된 브랜치/커밋으로 만들었습니다.</strong>
-A. 즉시 Release를 <strong>삭제(또는 draft 전환)</strong> 하고, 정상 버전으로 새 Release를 생성하세요. 이미 prod에 배포가 완료되었다면 <code>rollback-prod.yml</code>로 직전 정상 버전으로 롤백한 뒤 재배포합니다.</p>
-<p><strong>Q. 이미 사용 중인 버전 태그(<code>v1.1.0</code>)에 다시 푸시하면 어떻게 되나요?</strong>
-A. <strong>금지합니다.</strong> 동일 버전 태그를 재사용하면 "어떤 코드가 배포되었는지"의 단일 진실이 깨져 롤백/디버깅이 불가능해집니다. 수정이 필요하면 PATCH 버전(<code>v1.1.1</code>)을 새로 발행하세요.</p>
-<p><strong>Q. dev 환경에서도 SemVer 버전을 붙이나요?</strong>
-A. 아닙니다. dev는 <code>dev</code> 고정 태그를 사용하며, 매 push마다 덮어씁니다. SemVer는 prod 전용입니다.</p>
-<hr>
-<h2>향후 개선 항목</h2>
-<ul>
-<li>[ ] 이미지 장기 보존 정책 자동화 (예: 직전 N개 버전은 자동 보존)</li>
-<li>[ ] Release Notes 자동 생성 (PR 라벨 기반 changelog 도구 도입 검토)</li>
-<li>[ ] 배포 알림 채널 정비 (Slack 등으로 Release 발행 / 배포 결과 통보)</li>
-<li>[ ] Canary / Blue-Green 등 점진 배포 전략 도입 검토</li>
-</ul></body></html><!--EndFragment-->
-</body>
-</html># Prod 배포 버전 관리 Wiki
+# 버전 관리 및 롤백 가이드
 
 ## 개요
 
-Gravit Server의 프로덕션 배포는 **GitHub Release 기반 버전 관리** 체계를 따릅니다.
-Release를 생성하면 자동으로 **빌드 → Docker Hub 푸시 → 서버 배포**가 수행되며, 각 배포는 명확한 버전 태그(`vX.Y.Z`)와 `latest` 태그를 통해 추적됩니다.
+Gravit Server는 **GitHub Release 태그**를 버전의 단일 진실 공급원(source of truth)으로 삼는다.  
+Release를 Publish하면 CD가 자동 실행되어 태그명 그대로 Docker 이미지를 빌드하고 Docker Hub에 영구 보존한다.  
+문제가 생기면 이 이미지를 그대로 꺼내 서버에 재배포하는 것이 롤백의 전부다.
 
-### 도입 목적
-
-| 목적 | 효과 |
-|------|------|
-| **버전 추적 용이성** | Release 단위로 무엇이 언제 배포되었는지 한눈에 확인 |
-| **안정성 보장** | 검증된 코드만 main 머지 → Release 생성 → prod 반영 |
-| **명확한 배포 단위** | 빌드 산출물(Docker 이미지)과 Release 버전이 1:1 대응 |
-| **롤백 용이성** | 문제 발생 시 이전 버전 이미지로 즉시 복구 가능 |
-| **변경 이력 관리** | Release Notes를 통해 버전별 변경 사항을 영구 기록 |
+```
+[릴리즈] GitHub Release 태그 (v1.2.0)
+             │
+             ▼ cd-prod.yml 자동 트리거
+[빌드]   JAR → Docker Image
+             │
+             ▼ Push
+[보존]   Docker Hub
+         ├── sukangpunch/gravit-server:v1.2.0  ← 영구 보존
+         └── sukangpunch/gravit-server:latest  ← 최신 릴리즈로 갱신
+             │
+             ▼ 서버 배포
+[운영]   프로덕션 서버 (gravit-server-prod 컨테이너)
+```
 
 ---
 
-## 버전 체계 (Semantic Versioning)
+## 버전 형식
 
 ```
 v{MAJOR}.{MINOR}.{PATCH}
-예: v1.0.0  →  v1.1.0  →  v1.1.1  →  v2.0.0
 ```
 
-| 구분 | 변경 시점 | 예시 |
-|------|-----------|------|
-| **MAJOR** | 하위 호환이 깨지는 큰 변경 | API 응답 스키마 변경, 인증 방식 교체, DB 스키마 breaking change |
-| **MINOR** | 하위 호환되는 새 기능 추가 | 새 엔드포인트 추가, 신규 도메인 기능, 기존 응답에 필드 추가 |
-| **PATCH** | 버그 수정, 핫픽스 | 버그 패치, 성능 개선, 보안 패치, 문구 수정 |
+| 구분 | 의미 | 변경 예시 |
+|---|---|---|
+| MAJOR | 하위 호환이 깨지는 대규모 변경 | API 구조 전면 개편 |
+| MINOR | 하위 호환 유지하며 기능 추가 | 새 엔드포인트 추가 |
+| PATCH | 버그 수정, 핫픽스 | NPE 수정, 설정 오류 수정 |
 
-### 버전 결정 가이드
-
-판단이 애매할 때는 다음 질문을 순서대로 확인합니다.
-
-1. **클라이언트 코드를 수정하지 않으면 동작이 깨지는가?** → **MAJOR**
-2. **새로운 기능이 추가되었는가? (기존 동작은 그대로)** → **MINOR**
-3. **위 두 가지 모두 아니고 기존 동작의 수정/개선인가?** → **PATCH**
-
-> 의심될 때는 한 단계 높은 버전을 선택합니다. (PATCH인지 MINOR인지 애매하면 MINOR)
+> 롤백 워크플로우는 이 형식(`v{숫자}.{숫자}.{숫자}`)만 허용한다.  
+> `V1.1.0`, `1.1.0`, `v1.1` 등은 유효성 검사에서 즉시 거부되어 서버에 아무런 영향을 주지 않는다.
 
 ---
 
-## 환경별 배포 방식
+## 배포 흐름 (cd-prod.yml)
 
-| 환경 | 트리거 | 이미지 태그 | 배포 방식 |
-|------|--------|-------------|-----------|
-| **dev** | `dev` 브랜치 push | `dev` (고정) | 자동 |
-| **prod** | GitHub Release 생성 (`published`) | `vX.Y.Z` + `latest` | 자동 |
+### 트리거 조건
 
----
+GitHub에서 **Release를 Publish**할 때 자동 실행된다. Draft 상태에서는 실행되지 않는다.
 
-## Prod 배포 전체 흐름
-
+**Release 생성 방법:**
 ```
-feature 브랜치 작업
-     ↓
-dev 브랜치 PR → CI 자동 테스트 (ci-common.yml)
-     ↓
-dev merge → dev 서버 자동 배포 (cd-dev.yml)
-     ↓
-dev 서버 검증 완료
-     ↓
-main 브랜치 merge (PR)
-     ↓
-GitHub Release 생성 (tag: vX.Y.Z)  ← Prod 배포 시작 지점
-     ↓
-cd-prod.yml 자동 실행
-  1. JAR 빌드 (spring.profiles.active=prod)
-  2. Docker 이미지 빌드 → Hub 푸시 (vX.Y.Z + latest)
-  3. 서버에 docker-compose-prod.yml 전송
-  4. docker-compose pull → down → up -d --force-recreate
-  5. 구버전 이미지 자동 정리 (현재 버전 + latest 제외)
+① 저장소 메인 페이지 → 우측 사이드바 [Releases] → [Draft a new release]
+② [Choose a tag] → 새 태그 입력 (예: v1.2.0) → [Create new tag: v1.2.0 on publish]
+③ Target branch: main 확인
+④ Release title 입력 (예: v1.2.0 - 로그인 버그 수정)
+⑤ [Generate release notes] 버튼 클릭 → 릴리즈 노트 자동 생성 (아래 참고)
+⑥ 내용 검토 후 필요 시 수정
+⑦ [Publish release] 클릭 → cd-prod.yml 자동 실행
 ```
 
----
+### Generate Release Notes 활용
 
-## GitHub Release 생성 방법
+릴리즈 노트 입력란 우측의 **[Generate release notes]** 버튼을 누르면, 이전 Release 이후 main에 머지된 PR 목록을 GitHub이 자동으로 정리해 준다.
 
-### 절차
-
-1. GitHub 레포지토리 → **Releases** → **Draft a new release**
-2. **Tag** 입력: `vX.Y.Z` 형식 (예: `v1.1.0`)
-   - **반드시 `main` 브랜치를 대상으로 생성**
-3. **Release title**: 버전명과 동일 (예: `v1.1.0`)
-4. **Release notes** 작성 (아래 템플릿 참고)
-5. **Publish release** 클릭 → `cd-prod.yml` 자동 트리거
-
-> ⚠️ **주의**: Release를 `main` 브랜치 기준으로 생성하지 않으면, dev 코드가 prod에 배포될 수 있습니다.
-
-### Release Notes 작성 규칙
-
-Release Notes는 **운영자와 개발자 모두가 읽는 변경 이력**입니다. 아래 템플릿을 따릅니다.
-
+**자동 생성되는 내용:**
 ```markdown
-## v1.1.0 (2026-05-10)
+## What's Changed
+* feat: 북마크 기능 구현 by @sukangpunch in #42
+* fix: 로그인 토큰 만료 버그 수정 by @sukangpunch in #45
+* refactor: UserService 레이어 분리 by @sukangpunch in #48
 
-### ✨ Added (새 기능)
-- [GRAV-123] 사용자 알림 설정 API 추가
-- [GRAV-145] OAuth 카카오 로그인 지원
-
-### 🔧 Changed (변경)
-- [GRAV-130] /users 응답에 `lastLoginAt` 필드 추가 (하위 호환)
-
-### 🐛 Fixed (버그 수정)
-- [GRAV-128] 결제 취소 시 중복 환불되는 버그 수정
-- [GRAV-140] 토큰 만료 시 401 대신 500 반환되던 문제 해결
-
-### 🔒 Security
-- Spring Boot 3.2.4 → 3.2.5 업데이트 (CVE-2025-XXXX)
-
-### ⚠️ Breaking Changes (있을 경우만)
-- 없음
-
-### 📝 Migration Guide (Breaking Changes 있을 때만)
-- 없음
+**Full Changelog**: https://github.com/gravit/Gravit-Server/compare/v1.1.0...v1.2.0
 ```
 
-**작성 원칙**
-- 이슈/PR 번호를 함께 기재하여 추적성 확보
-- 사용자 관점에서 "무엇이 달라졌는지" 기술 (구현 디테일 X)
-- Breaking Change는 별도 섹션으로 분리하여 강조
-- MAJOR 버전 업그레이드 시 Migration Guide 필수
+**활용 팁:**
+- 이전 Release 태그가 존재해야 비교 기준이 생긴다. 첫 Release라면 전체 커밋이 포함된다.
+- PR 단위로 머지했을 때 가장 깔끔하게 정리된다. 직접 커밋은 커밋 메시지 단위로 나열된다.
+- 자동 생성 후 **직접 수정해도 무방**하다. 배포에 영향을 주는 항목(Breaking Change, DB 마이그레이션 포함 여부 등)을 직접 추가하면 롤백 판단 시 유용하다.
 
----
+**Breaking Change나 마이그레이션이 있는 경우 추가 예시:**
+```markdown
+## What's Changed
+* feat: 북마크 기능 구현 by @sukangpunch in #42
+* fix: 로그인 토큰 만료 버그 수정 by @sukangpunch in #45
 
-## Docker 이미지 태그 전략
+## ⚠️ Breaking Changes
+- `/api/v1/user` → `/api/v2/user` 로 경로 변경
 
-Release `v1.1.0` 기준 예시:
+## DB 마이그레이션 포함
+- V5__add_bookmark_table.sql (롤백 시 별도 DB 복구 필요)
+
+**Full Changelog**: https://github.com/gravit/Gravit-Server/compare/v1.1.0...v1.2.0
+```
+
+> 릴리즈 노트는 배포 내용의 기록인 동시에, **롤백이 필요할 때 해당 버전에 무엇이 포함되어 있었는지 빠르게 파악하는 근거**가 된다.
+
+### 단계별 실행 내용
+
+**[Job 1] build — 빌드 후 Docker Hub 푸시**
 
 ```
-{DOCKER_HUB_USERNAME}/gravit-server:v1.1.0   ← 해당 버전 고정 태그
-{DOCKER_HUB_USERNAME}/gravit-server:latest   ← 항상 최신 prod
+Step 1. 소스 체크아웃 (서브모듈 포함)
+Step 2. application-prod.yml에 GitHub Secrets 주입
+        (DB URL/PW, JWT Secret, OAuth 키, 메일 비밀번호 등)
+Step 3. ./gradlew clean build -x test (테스트 제외, prod 프로파일)
+Step 4. Docker 이미지 빌드
+        docker build -t sukangpunch/gravit-server:v1.2.0 \
+                     -t sukangpunch/gravit-server:latest .
+Step 5. Docker Hub Push
+        docker push sukangpunch/gravit-server:v1.2.0   ← 버전 태그
+        docker push sukangpunch/gravit-server:latest   ← latest 덮어쓰기
 ```
 
-| 태그 | 용도 | 갱신 시점 |
-|------|------|-----------|
-| `vX.Y.Z` | 특정 버전 고정, 롤백 대상 | Release 생성 시 1회 |
-| `latest` | 최신 prod 버전 포인터 | 매 prod 배포마다 덮어씀 |
+**[Job 2] deploy — 서버에 배포** (build 완료 후 실행)
 
-> 매 prod 배포 후 서버에서는 **현재 버전 태그**와 **`latest` 태그**를 제외한 구버전 이미지가 자동 삭제됩니다.
+```
+Step 6. docker-compose-prod.yml 파일을 서버로 전송 (SCP)
+        → /home/serverking/gravit/prod/docker-compose-prod.yml
 
----
+Step 7. SSH로 서버 접속 후 실행:
 
-## 롤백 방법
+        cd /home/serverking/gravit/prod
 
-### 실행 절차
+        # .env 파일 생성 (docker-compose가 IMAGE_TAG 변수를 여기서 읽음)
+        echo "DOCKER_HUB_USERNAME=sukangpunch" > .env
+        echo "IMAGE_TAG=v1.2.0" >> .env
 
-1. GitHub → **Actions** → **프로덕션 서버 롤백**
-2. **Run workflow** 클릭
-3. `version` 입력란에 롤백 대상 버전 입력 (예: `v1.0.0`)
-4. **Run workflow** 클릭
+        # Docker Hub에서 v1.2.0 이미지 pull
+        docker-compose -f docker-compose-prod.yml pull
 
-### 롤백 동작 순서
+        # 기존 컨테이너 중지 및 제거
+        docker-compose -f docker-compose-prod.yml down
 
-1. 입력 버전 형식 검증 (`v숫자.숫자.숫자` 패턴)
-2. Docker Hub에 해당 버전 이미지 존재 여부 확인
-3. 서버에 `docker-compose-prod.yml` 전송
-4. `IMAGE_TAG={version}` 환경변수 설정 후 컨테이너 재시작
+        # v1.2.0으로 새 컨테이너 시작
+        docker-compose -f docker-compose-prod.yml up -d --force-recreate
 
-### 롤백 판단 기준
+        # 서버 로컬 이미지 정리
+        # (v1.2.0, latest 제외한 나머지 버전 이미지 삭제)
+        docker images ... | grep -v ":latest" | grep -v ":v1.2.0" | xargs docker rmi
+```
 
-다음 중 하나라도 해당하면 즉시 롤백을 검토합니다.
+### 배포 후 서버 상태
 
-- 5xx 에러율이 평소 대비 급증 (예: > 1%)
-- 핵심 기능(로그인, 결제 등) 동작 불가
-- DB 데이터 정합성 이슈가 의심되는 상황
-- 모니터링 알람 다수 발생
+```
+서버 로컬 Docker 이미지:
+├── sukangpunch/gravit-server:v1.2.0  ← 현재 실행 중
+└── sukangpunch/gravit-server:latest  ← v1.2.0과 동일 내용 (로컬에 존재하면 보존)
 
-> ⚠️ Docker Hub에 이미지가 존재하는 버전만 롤백 가능합니다.
-> 장애 대응용으로 보존이 필요한 버전은 [[이미지 보존 정책](https://claude.ai/chat/66706d90-44ab-4dfb-9b52-162d587f02c4#%EC%9D%B4%EB%AF%B8%EC%A7%80-%EB%B3%B4%EC%A1%B4-%EC%A0%95%EC%B1%85)](#이미지-보존-정책)을 참고하세요.
+실행 중인 컨테이너:
+└── gravit-server-prod  (이미지: sukangpunch/gravit-server:v1.2.0)
 
----
-
-## 이미지 보존 정책
-
-### 현재 정책 (자동)
-
-| 대상 | 보존 여부 |
-|------|-----------|
-| 현재 배포 중인 버전 (`vX.Y.Z`) | ✅ 보존 |
-| `latest` | ✅ 보존 |
-| 그 외 구버전 이미지 | ❌ 자동 삭제 |
-
-### 권장 보존 정책 (수동)
-
-자동 정리만으로는 롤백 가능한 버전이 사실상 1개로 제한되므로, 다음 버전들은 **Docker Hub에서 수동 보존**하는 것을 권장합니다.
-
-- **직전 stable 버전 1~2개** (즉시 롤백용)
-- **각 MAJOR 버전의 마지막 패치 버전** (장기 호환성 검증용)
-- **장애 대응 시 안정성이 검증된 버전** (긴급 백업용)
-
-> Docker Hub에서 해당 태그에 immutable / protected 설정을 적용하면 자동 삭제 대상에서 제외할 수 있습니다.
+Docker Hub:
+├── sukangpunch/gravit-server:latest  ← v1.2.0 내용으로 갱신됨
+├── sukangpunch/gravit-server:v1.2.0  ← 방금 Push됨
+├── sukangpunch/gravit-server:v1.1.0  ← 이전 버전 (보존)
+└── sukangpunch/gravit-server:v1.0.0  ← 이전 버전 (보존)
+```
 
 ---
 
-## CI/CD 파이프라인 파일
+## 롤백 흐름 (rollback-prod.yml)
 
-| 파일 | 트리거 | 역할 |
-|------|--------|------|
-| `ci-common.yml` | PR → `dev` | 테스트 자동 실행 |
-| `cd-dev.yml` | push → `dev` | dev 환경 자동 배포 |
-| `cd-prod.yml` | GitHub Release published | prod 환경 자동 배포 |
-| `rollback-prod.yml` | 수동 (`workflow_dispatch`) | prod 특정 버전으로 롤백 |
+### 트리거 조건
+
+GitHub Actions에서 **수동으로 직접 실행**한다 (`workflow_dispatch`).  
+자동 트리거 조건이 없으므로, 사람이 명시적으로 버전을 지정해 실행해야 한다.
+
+### GitHub에서 롤백 실행하는 방법 (단계별)
+
+```
+① 저장소 상단 탭 [Actions] 클릭
+
+② 좌측 워크플로우 목록에서 [프로덕션 서버 롤백] 클릭
+
+③ 우측 상단 [Run workflow] 버튼 클릭
+   → 드롭다운 패널이 열림
+
+④ [Use workflow from] : Branch: main 확인 (기본값)
+
+⑤ 입력 필드 [롤백할 버전 (예: v1.1.0)] 에 버전 입력
+   예) v1.1.0
+
+⑥ 초록색 [Run workflow] 버튼 클릭
+
+⑦ 페이지를 새로고침하면 워크플로우 실행 목록에 새 항목 등장
+   → 클릭하면 단계별 로그 실시간 확인 가능
+```
+
+### 롤백 단계별 실행 내용
+
+**[Step 1] 버전 형식 유효성 검사** — 서버 미접촉
+
+```bash
+# 정규식 검사: v 로 시작하고 숫자.숫자.숫자 형식인지 확인
+if ! [[ "v1.1.0" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "오류: 유효하지 않은 버전 형식입니다"
+  exit 1
+fi
+```
+
+| 입력 | 결과 |
+|---|---|
+| `v1.1.0` | 통과 |
+| `1.1.0` | 실패 (v 없음) |
+| `v1.1` | 실패 (숫자 2개) |
+| `v1.1.0-hotfix` | 실패 (suffix 불가) |
+
+**[Step 2] Docker Hub 이미지 존재 확인** — 서버 미접촉
+
+```bash
+# Docker Hub API로 해당 태그가 실제로 존재하는지 HTTP 상태코드로 확인
+STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+  -u "sukangpunch:***" \
+  "https://hub.docker.com/v2/repositories/sukangpunch/gravit-server/tags/v1.1.0/")
+
+if [ "$STATUS" != "200" ]; then
+  echo "오류: Docker Hub에 v1.1.0 태그가 존재하지 않습니다."
+  exit 1
+fi
+```
+
+> Step 1~2가 모두 통과해야만 서버에 SSH 접속이 시작된다.  
+> 어느 한 단계라도 실패하면 서버는 현재 상태 그대로 유지된다.
+
+**[Step 3] docker-compose-prod.yml 전송** — SCP로 파일 전송
+
+```
+로컬(Actions Runner) → 서버(/home/serverking/gravit/prod/docker-compose-prod.yml)
+```
+
+**[Step 4] 서버에서 롤백 배포** — SSH 접속 후 실행
+
+```bash
+cd /home/serverking/gravit/prod
+
+# Docker Hub 로그인 (pull 권한 확보)
+echo "$DOCKER_HUB_PASSWORD" | docker login -u "$DOCKER_HUB_USERNAME" --password-stdin
+
+# .env 파일 덮어쓰기 (핵심: IMAGE_TAG를 롤백 버전으로 설정)
+echo "DOCKER_HUB_USERNAME=sukangpunch" > .env
+echo "IMAGE_TAG=v1.1.0" >> .env
+
+# Docker Hub에서 v1.1.0 이미지 pull (실패 시 즉시 중단)
+docker-compose -f docker-compose-prod.yml pull \
+  || { echo "이미지 pull 실패. 롤백 중단."; exit 1; }
+
+# 현재 실행 중인 컨테이너 중지 및 제거
+docker-compose -f docker-compose-prod.yml down
+
+# v1.1.0으로 새 컨테이너 시작
+docker-compose -f docker-compose-prod.yml up -d --force-recreate
+
+# 서버 로컬 이미지 정리 (v1.1.0·latest 제외 삭제)
+docker images "sukangpunch/gravit-server" \
+  --format "{{.Repository}}:{{.Tag}}" | \
+  grep -v ":latest" | \
+  grep -v ":v1.1.0" | \
+  xargs docker rmi 2>/dev/null || true
+```
+
+> **pull 실패 시 즉시 중단** 로직이 있어, 이미지를 가져오지 못한 상태에서 `down`이 실행되는 사고를 방지한다.  
+> pull이 성공한 경우에만 down → up 순서로 진행된다.
 
 ---
 
-## 배포 체크리스트
+## 롤백 전후 상태 비교
 
-### Release 생성 전
+아래는 `v1.2.0` 운영 중 `v1.1.0`으로 롤백했을 때 각 레이어의 상태 변화다.
 
-- [ ] dev 환경에서 충분히 검증되었는가?
-- [ ] `main` 브랜치에 머지가 완료되었는가?
-- [ ] 버전 번호가 SemVer 규칙에 맞게 결정되었는가?
-- [ ] Breaking Change가 있다면 Migration Guide가 준비되었는가?
-- [ ] Release Notes 초안이 작성되었는가?
+### 서버 실행 컨테이너
 
-### Release 생성 시
+| | 롤백 전 | 롤백 후 |
+|---|---|---|
+| 컨테이너 이름 | `gravit-server-prod` | `gravit-server-prod` |
+| 사용 이미지 | `gravit-server:v1.2.0` | `gravit-server:v1.1.0` |
+| 포트 | 8520:8080 | 8520:8080 |
 
-- [ ] Tag가 `main` 브랜치를 가리키는가?
-- [ ] Tag 형식이 `vX.Y.Z`인가? (대소문자, `v` 접두사 확인)
-- [ ] Release Notes가 템플릿에 맞게 작성되었는가?
+### 서버 로컬 Docker 이미지
 
-### 배포 후
+| 이미지 태그 | 롤백 전 | 롤백 후 |
+|---|---|---|
+| `gravit-server:v1.2.0` | 존재 (실행 중) | **삭제됨** |
+| `gravit-server:v1.1.0` | 없음 | 존재 (실행 중) |
+| `gravit-server:latest` | 존재하면 보존 | 존재하면 보존 |
 
-- [ ] `cd-prod.yml` 워크플로우가 성공했는가?
-- [ ] Docker Hub에 `vX.Y.Z`와 `latest` 태그가 모두 푸시되었는가?
-- [ ] 서버 헬스체크가 정상인가?
-- [ ] 핵심 기능 동작이 확인되었는가? (로그인, 주요 API 등)
-- [ ] 에러율 / 응답 시간 모니터링 지표가 정상 범위인가?
+### Docker Hub 이미지 (변화 없음)
 
----
+| 이미지 태그 | 롤백 전 | 롤백 후 |
+|---|---|---|
+| `gravit-server:latest` | v1.2.0 내용 | **v1.2.0 내용 (변경 없음)** |
+| `gravit-server:v1.2.0` | 존재 | 존재 (삭제되지 않음) |
+| `gravit-server:v1.1.0` | 존재 | 존재 |
 
-## FAQ
+> **중요:** 롤백은 Docker Hub의 `latest` 태그를 갱신하지 않는다.  
+> 롤백 후 Docker Hub `latest`는 여전히 `v1.2.0`이지만, 서버에서 실제로 실행 중인 버전은 `v1.1.0`이다.  
+> 이 불일치는 정상 동작이며, 다음 정식 Release(v1.3.0 등)가 배포되면 `latest`가 자동으로 정렬된다.
 
-**Q. 핫픽스를 급하게 배포해야 하는데 절차를 단축할 수 있나요?**
-A. 절차 자체는 단축할 수 없지만, `main`에 직접 hotfix 브랜치를 머지하고 PATCH 버전 Release를 즉시 생성하면 빠르게 반영됩니다. 단, dev 검증을 건너뛰는 만큼 변경 범위를 최소화하고 사후 회귀 테스트를 수행해야 합니다.
+### .env 파일 (서버 내부)
 
-**Q. Release를 잘못된 브랜치/커밋으로 만들었습니다.**
-A. 즉시 Release를 **삭제(또는 draft 전환)** 하고, 정상 버전으로 새 Release를 생성하세요. 이미 prod에 배포가 완료되었다면 `rollback-prod.yml`로 직전 정상 버전으로 롤백한 뒤 재배포합니다.
-
-**Q. 이미 사용 중인 버전 태그(`v1.1.0`)에 다시 푸시하면 어떻게 되나요?**
-A. **금지합니다.** 동일 버전 태그를 재사용하면 "어떤 코드가 배포되었는지"의 단일 진실이 깨져 롤백/디버깅이 불가능해집니다. 수정이 필요하면 PATCH 버전(`v1.1.1`)을 새로 발행하세요.
-
-**Q. dev 환경에서도 SemVer 버전을 붙이나요?**
-A. 아닙니다. dev는 `dev` 고정 태그를 사용하며, 매 push마다 덮어씁니다. SemVer는 prod 전용입니다.
+| | 롤백 전 | 롤백 후 |
+|---|---|---|
+| `IMAGE_TAG` | `v1.2.0` | `v1.1.0` |
 
 ---
 
-## 향후 개선 항목
+## 롤백 이후 시나리오
 
-- [ ] 이미지 장기 보존 정책 자동화 (예: 직전 N개 버전은 자동 보존)
-- [ ] Release Notes 자동 생성 (PR 라벨 기반 changelog 도구 도입 검토)
-- [ ] 배포 알림 채널 정비 (Slack 등으로 Release 발행 / 배포 결과 통보)
-- [ ] Canary / Blue-Green 등 점진 배포 전략 도입 검토``
+### 롤백 후 현재 버전(v1.2.0)을 다시 올리고 싶을 때
+
+롤백은 서버와 서버 로컬 이미지에만 영향을 주고, **Docker Hub의 v1.2.0 이미지는 삭제되지 않는다.**  
+따라서 다시 v1.2.0으로 돌아가려면 롤백 워크플로우에 v1.2.0을 입력하면 된다.
+
+```
+Actions → 프로덕션 서버 롤백 → Run workflow → version: v1.2.0
+```
+
+혹은 수정된 코드로 새 Release(v1.2.1, v1.3.0 등)를 만들어 정식 배포하는 방법도 있다.
+
+### 롤백 후 더 이전 버전으로 추가 롤백
+
+연속으로 롤백할 수 있다. Docker Hub에 이미지가 존재하는 한 어느 버전이든 가능하다.
+
+```
+v1.2.0 운영 중
+  → 롤백: v1.1.0
+  → 롤백: v1.0.0   (v1.1.0이 여전히 Docker Hub에 있으므로 가능)
+```
+
+---
+
+## 예시 시나리오
+
+### 시나리오 A: 배포 직후 장애 → 즉시 롤백
+
+**상황:** v1.2.0 배포 후 CS 제보 — 로그인이 안 된다.
+
+**롤백 절차:**
+
+```
+① GitHub → [Actions] 탭 클릭
+② 좌측 목록 [프로덕션 서버 롤백] 클릭
+③ [Run workflow] → version: v1.1.0 입력 → [Run workflow] 클릭
+④ 워크플로우 클릭해서 로그 모니터링
+⑤ "지정한 버전으로 롤백" Job이 초록색(성공)으로 바뀌면 완료
+```
+
+**롤백 완료 후 상태:**
+
+```
+서버 컨테이너: v1.1.0 실행 중
+서버 로컬: v1.1.0 이미지 존재, v1.2.0 이미지 삭제됨
+Docker Hub: v1.2.0 이미지 여전히 존재 (나중에 재배포 가능)
+latest 태그(Docker Hub): 여전히 v1.2.0 내용 (자동 변경 안 됨)
+```
+
+---
+
+### 시나리오 B: 두 단계 이전으로 롤백
+
+**상황:** 배포 이력 v1.0.0 → v1.1.0 → v1.2.0. v1.2.0에서 DB 데이터 오염 발생, v1.1.0에도 같은 문제가 있어 v1.0.0으로 복구해야 함.
+
+```
+Actions → 프로덕션 서버 롤백 → Run workflow → version: v1.0.0
+```
+
+중간 버전(v1.1.0)을 거칠 필요 없이 바로 원하는 버전으로 이동할 수 있다.
+
+> **주의:** 이 경우 DB 마이그레이션은 자동으로 롤백되지 않는다.  
+> Flyway는 순방향 마이그레이션만 관리하며, 코드를 v1.0.0으로 되돌려도 DB 스키마는 v1.2.0 상태로 유지된다.  
+> DB 복구가 필요하다면 별도로 처리해야 한다.
+
+---
+
+### 시나리오 C: 잘못된 입력 (안전하게 실패하는 예시)
+
+```
+version: 1.1.0        → 실패: v 접두사 없음 (서버 무변경)
+version: v1.1         → 실패: PATCH 번호 없음 (서버 무변경)
+version: v1.1.0-beta  → 실패: suffix 포함 불가 (서버 무변경)
+version: v9.9.9       → 실패: Docker Hub에 이미지 없음 (서버 무변경)
+```
+
+Step 1 또는 Step 2에서 막히면 서버에 SSH도 하지 않는다. 실수로 잘못 입력해도 서버는 변화 없이 현재 버전을 계속 실행한다.
+
+---
+
+## Docker Hub 이미지 보존 구조
+
+```
+Docker Hub: sukangpunch/gravit-server
+│
+├── :latest    → 항상 가장 최근 GitHub Release 내용 (롤백으로는 변경 안 됨)
+├── :v1.3.0    ← 최신 릴리즈 (롤백 가능)
+├── :v1.2.0    ← (롤백 가능)
+├── :v1.1.0    ← (롤백 가능)
+└── :v1.0.0    ← (롤백 가능)
+
+※ 버전 이미지는 별도 삭제 전까지 영구 보존된다.
+```
+
+```
+서버 로컬 이미지 (자동 정리로 최소 유지)
+│
+├── :현재_운영_버전  ← 항상 존재
+└── :latest          ← 로컬에 존재하면 보존 (없어도 무방)
+```
+
+---
+
+## 체크리스트: 롤백 전 확인사항
+
+```
+□ 롤백할 버전 번호를 정확히 확인했는가? (GitHub Releases 페이지에서 확인)
+□ 버전 형식이 v{숫자}.{숫자}.{숫자} 인가?
+□ DB 마이그레이션이 포함된 버전으로의 롤백인지 확인했는가?
+  └─ 포함된 경우, DB 팀과 별도 조율 필요
+□ 롤백 후 재검증할 기능 목록을 준비했는가?
+□ 롤백이 완료되면 장애 알림 채널에 공유할 준비가 되었는가?
+```
+
+---
+
+## 관련 파일
+
+| 파일 | 역할 |
+|---|---|
+| `.github/workflows/cd-prod.yml` | GitHub Release Publish 시 자동 배포 |
+| `.github/workflows/rollback-prod.yml` | 수동 버전 지정 롤백 |
+| `docker-compose-prod.yml` | 프로덕션 컨테이너 구성 (`${IMAGE_TAG}` 변수로 버전 결정) |
