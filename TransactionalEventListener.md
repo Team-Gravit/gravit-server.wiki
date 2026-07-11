@@ -102,10 +102,21 @@ IllegalStateException: @TransactionalEventListener method must not be annotated 
 <br>
 
 ```java
-@TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
-@Transactional(propagation = Propagation.REQUIRED)   // phase가 AFTER_COMMIT이었다면 기동 실패
-public void handle(ExperimentEvent.BeforeCommitSyncRequired event) {
-    experimentRecordRepository.save(ExperimentRecord.create(event.listenerTag()));
+if (adapter.getTransactionPhase() != TransactionPhase.BEFORE_COMMIT) { // ← BEFORE_COMMIT 제외
+    Transactional txAnn = AnnotatedElementUtils.findMergedAnnotation(method, Transactional.class);
+    
+    if (txAnn == null) {
+        txAnn = AnnotatedElementUtils.findMergedAnnotation(type, Transactional.class);
+    }
+    
+    if (txAnn != null) {
+        Propagation propagation = txAnn.propagation();
+        
+        if (propagation != Propagation.REQUIRES_NEW && propagation != Propagation.NOT_SUPPORTED) {
+            throw new IllegalStateException("@TransactionalEventListener method must not be annotated with " + 
+                    "@Transactional unless when declared as REQUIRES_NEW or NOT_SUPPORTED: " + method);
+        }
+    }
 }
 ```
 
